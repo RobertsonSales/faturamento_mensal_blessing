@@ -760,11 +760,25 @@ function mesPredominante(rows){
 }
 
 /* ============================ PERSISTÊNCIA ============================ */
+/* A aba BASE_2026 termina com uma linha-rodapé "Total" (soma automática do Excel).
+   Ela NÃO é um registro de venda: se for lida como linha de dados, todos os totais
+   (Valor venda, etc.) saem duplicados. Esta função identifica essas linhas de
+   totalização (TOTAL, SUBTOTAL, TOTAL GERAL) pelo valor da coluna UNIDADE. */
+function isLinhaTotalizadora(unidade){
+  const t = String(unidade==null ? '' : unidade).normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+    .trim().toUpperCase().replace(/[:.\-]+$/,'').trim();
+  return /^(SUB\s*)?TOTAL(\s+GERAL)?$/.test(t) || /^TOTAIS$/.test(t);
+}
+
 async function loadData(){
   try{
     const res = await window.storage.get('registros', false);
     if(res && res.value){
       DATA = JSON.parse(res.value);
+      // Saneamento de dados já salvos por versões anteriores: remove linhas "Total" importadas por engano.
+      const antes = DATA.length;
+      DATA = DATA.filter(r=> !isLinhaTotalizadora(r && r.unidade));
+      if(DATA.length !== antes){ saveData(true); }
       if(DATA.length) toast('Dados carregados do navegador.');
       return;
     }
@@ -1996,6 +2010,7 @@ function importFile(file){
       for(let i=headerRowIdx+1;i<rows.length;i++){
         const row = rows[i];
         if(!row || idx.unidade===-1 || !row[idx.unidade]) continue;
+        if(isLinhaTotalizadora(row[idx.unidade])) continue; // rodapé "Total" da planilha — não é registro de venda
         const qtde = Number(row[idx.qtde])||0;
         const vtabela = Number(row[idx.vtabela])||0;
         const vvenda = Number(row[idx.vvenda])||0;
