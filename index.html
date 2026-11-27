@@ -2228,6 +2228,54 @@ function buildResumoLocacoesSheetFromModel(wbx, model){
   return wsx;
 }
 
+/* Monta a aba RESUMO POR UNIDADE: identifica as linhas de unidade (nome na lista UNIDADES ou
+   rótulo que não é uma "linha" conhecida da BASE/LOCAÇÕES), adiciona a coluna TOTAL UNIDADE
+   (fórmula =SOMA de Loc. Fixa, Vendas e Loc. Variável na linha da unidade) e insere uma linha
+   em branco entre os grupos. */
+function buildResumoPorUnidadeSheet(wbx, rowsData){
+  const norm = v=> stripAccents(v).replace(/\s+/g,' ').trim();
+  const unidadesSet = new Set(UNIDADES.map(norm));
+  const linhasSet = new Set(['BIOQUIMICA','COAGULACAO','GASOMETRIA','IONS-SELETIVOS','TESTE_RAPIDO','HEMATOLOGIA','URINALISE','IMUNOLOGIA','HORMONIO']);
+  (DATA||[]).forEach(r=>{ if(r.linha) linhasSet.add(norm(r.linha)); });
+  (LOC_ROWS||[]).forEach(r=>{ if(r.linha) linhasSet.add(norm(r.linha)); });
+  const isUnidade = label=> { const n = norm(label); return unidadesSet.has(n) || !linhasSet.has(n); };
+
+  const headers = ['LINHA','LOCAÇÃO FIXA','VENDAS','LOCAÇÃO VARIÁVEL','TOTAL UNIDADE'];
+  const wsx = wbx.addWorksheet('RESUMO POR UNIDADE', { views: [{ state:'frozen', ySplit:1 }] });
+  wsx.columns = headers.map((h,i)=> ({ header:h, key:'c'+i, width:[34,16,16,18,18][i] }));
+  const headerRow = wsx.getRow(1);
+  headerRow.height = 22;
+  headerRow.eachCell(cell=>{
+    cell.font = { bold:true, color:{argb:'FFFFFFFF'}, size:11 };
+    cell.fill = { type:'pattern', pattern:'solid', fgColor:{argb:'FF1F3864'} };
+    cell.alignment = { vertical:'middle', horizontal:'center', wrapText:true };
+  });
+  [2,3,4,5].forEach(c=> wsx.getColumn(c).numFmt = '#,##0.00');
+
+  let first = true;
+  rowsData.forEach(r=>{
+    const unit = isUnidade(r.linha);
+    if(unit && !first) wsx.addRow([]); // separador entre grupos
+    first = false;
+    const vals = [ unit ? r.linha : '   ' + r.linha, Number(r.locacaoFixa)||0, Number(r.vendas)||0, Number(r.locacaoVariavel)||0 ];
+    const row = wsx.addRow(vals);
+    const n = row.number;
+    if(unit){
+      row.getCell(5).value = { formula:`SUM(B${n}:D${n})`, result: vals[1]+vals[2]+vals[3] };
+      for(let c=1;c<=5;c++){
+        const cell = row.getCell(c);
+        cell.font = { bold:true, color:{argb:'FF1F3864'} };
+        cell.fill = { type:'pattern', pattern:'solid', fgColor:{argb:'FFDCE6F1'} };
+        cell.border = { top:{style:'thin', color:{argb:'FF9DB3D3'}}, bottom:{style:'thin', color:{argb:'FF9DB3D3'}} };
+      }
+    } else {
+      for(let c=1;c<=4;c++) row.getCell(c).border = { bottom:{style:'hair', color:{argb:'FFE5E5E5'}} };
+    }
+  });
+  wsx.autoFilter = { from:{row:1,column:1}, to:{row:Math.max(wsx.rowCount,1),column:headers.length} };
+  return wsx;
+}
+
 async function exportAnaliticoBlessing(){
   if(typeof ExcelJS === 'undefined'){
     toast('Não foi possível carregar o componente de exportação (ExcelJS). Verifique sua conexão e tente novamente.', true);
@@ -2278,14 +2326,10 @@ async function exportAnaliticoBlessing(){
     }
 
     // 3) RESUMO POR UNIDADE (quadro "ABA LOCAÇÕES BLESSING": Linha/Locação Fixa/Vendas/Locação Variável)
+    //    Cada unidade recebe um totalizador (coluna TOTAL UNIDADE = Loc. Fixa + Vendas + Loc. Variável
+    //    da própria linha da unidade) e cada grupo (unidade + linhas) é separado por uma linha em branco.
     if(temResumoUnidade){
-      addAnaliticoDataSheet(wbx, {
-        name: 'RESUMO POR UNIDADE',
-        headers: ['LINHA','LOCAÇÃO FIXA','VENDAS','LOCAÇÃO VARIÁVEL'],
-        rows: RESUMO_UNIDADE_ROWS.map(r=> [ r.linha, Number(r.locacaoFixa)||0, Number(r.vendas)||0, Number(r.locacaoVariavel)||0 ]),
-        colWidths: [28,16,16,18],
-        colFormats: [null,'#,##0.00','#,##0.00','#,##0.00']
-      });
+      buildResumoPorUnidadeSheet(wbx, RESUMO_UNIDADE_ROWS);
     }
 
     // 4) RESUMO LOCAÇÕES (transcrição fiel, mesmo formato/estilo da aba de origem)
